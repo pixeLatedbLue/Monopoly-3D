@@ -481,6 +481,10 @@ const PROF=[
  [[0,0],[.28,0],[.28,.06],[.18,.1],[.18,.32],[.28,.36],[.12,.5],[0,.52]]
 ];
 function makeToken(p){
+ if(window.PIECES){const t=PIECES.build(p.shape,p.col);t.scale.setScalar(TS);return t}
+ return makeTokenFallback(p);
+}
+function makeTokenFallback(p){
  const col=new THREE.Color(p.col),g=new THREE.Group();
  const geo=new THREE.LatheGeometry(PROF[p.shape%8].map(a=>new THREE.Vector2(a[0],a[1])),28);
  const body=new THREE.MeshStandardMaterial({color:col,roughness:.5}),acc=new THREE.MeshStandardMaterial({color:col.clone().multiplyScalar(.62),roughness:.6});
@@ -500,13 +504,14 @@ const TS=1.6;
 const ES=[[-.38,.2],[.38,.2],[-.38,.85],[.38,.85],[0,.5],[0,1.05]],CS=[[-.55,-.55],[.55,-.55],[-.55,.55],[.55,.55]];
 function slotPos(i,s){const I=INFO[i],q=I.corner?CS[s%4]:ES[s%6];const w=localToWorld(i,q[0],q[1]);return V3(w[0],.06,w[1])}
 function slotOf(pi,tile){let s=0;VP.forEach((p,j)=>{if(j<pi&&!p.out&&p.pos===tile)s++});return s}
-function layoutTokens(){VP.forEach((p,i)=>{const t=tokens[i];if(!t||t.userData.hop)return;t.position.copy(slotPos(p.pos,slotOf(i,p.pos)))})}
+function layoutTokens(){VP.forEach((p,i)=>{const t=tokens[i];if(!t||t.userData.hop)return;t.position.copy(slotPos(p.pos,slotOf(i,p.pos)));if(!t.userData.faced){t.userData.faced=1;t.rotation.y=Math.atan2(-t.position.x,-t.position.z)}})}
+function disposeToken(o){if(window.PIECES&&o)PIECES.dispose(o)}
 function setPlayers(list){
- while(tokens.length>list.length){rig.remove(tokens.pop())}
+ while(tokens.length>list.length){const o=tokens.pop();rig.remove(o);disposeToken(o)}
  list.forEach((p,i)=>{
   const old=VP[i],changed=!old||old.col!==p.color||old.shape!==p.shape;
   VP[i]={name:p.name,col:p.color,shape:p.shape,pos:old?old.pos:p.pos,out:!!p.bankrupt};
-  if(changed||!tokens[i]){if(tokens[i])rig.remove(tokens[i]);const t=makeToken({col:p.color,shape:p.shape});t.userData.hop=false;tokens[i]=t;add(t)}
+  if(changed||!tokens[i]){if(tokens[i]){rig.remove(tokens[i]);disposeToken(tokens[i])}const t=makeToken({col:p.color,shape:p.shape});t.userData.hop=false;tokens[i]=t;add(t)}
   tokens[i].visible=!p.bankrupt;
  });
  VP.length=list.length;colorChairs(list);layoutTokens();
@@ -519,7 +524,8 @@ async function hopPath(pi,path,dir){
  for(const t of path){
   const a=tk.position.clone(),b=slotPos(t,slotOf(pi,t)),dur=path.length>14?.15:.23;
   VP[pi].pos=t;
-  await tween(dur,u=>{tk.position.lerpVectors(a,b,u);const s=Math.sin(u*PI);tk.position.y=.06+s*.9;tk.scale.set(TS*(1-.07*s),TS*(1+.16*s),TS*(1-.07*s))});
+  const r0=tk.rotation.y,dx=b.x-a.x,dz=b.z-a.z,face=dx*dx+dz*dz>1e-4?Math.atan2(dx,dz):r0,dr=Math.atan2(Math.sin(face-r0),Math.cos(face-r0));
+  await tween(dur,u=>{tk.rotation.y=r0+dr*Math.min(1,u*2.2);tk.position.lerpVectors(a,b,u);const s=Math.sin(u*PI);tk.position.y=.06+s*.9;tk.scale.set(TS*(1-.07*s),TS*(1+.16*s),TS*(1-.07*s))});
   tk.position.copy(b);tk.scale.setScalar(TS);pulse(b,0xfff4de,.9,.4);
   if(SC.onStep)SC.onStep(pi,t);
  }
@@ -527,15 +533,15 @@ async function hopPath(pi,path,dir){
 }
 async function jumpTo(pi,tile){
  const tk=tokens[pi];if(!tk)return;tk.userData.hop=true;
- const a=tk.position.clone();VP[pi].pos=tile;const b=slotPos(tile,slotOf(pi,tile));
- await tween(1.1,u=>{tk.position.lerpVectors(a,b,easeIO(u));tk.position.y=.06+Math.sin(u*PI)*7;tk.rotation.y=u*TAU*2});
- tk.rotation.y=0;tk.position.copy(b);tk.userData.hop=false;layoutTokens();pulse(b,0xe4572e,2.4,.7);
+ const a=tk.position.clone(),h0=tk.rotation.y;VP[pi].pos=tile;const b=slotPos(tile,slotOf(pi,tile));
+ await tween(1.1,u=>{tk.position.lerpVectors(a,b,easeIO(u));tk.position.y=.06+Math.sin(u*PI)*7;tk.rotation.y=h0+u*TAU*2});
+ tk.rotation.y=h0;tk.position.copy(b);tk.userData.hop=false;layoutTokens();pulse(b,0xe4572e,2.4,.7);
 }
 function buildTokens(){
  ring=new THREE.Mesh(new THREE.RingGeometry(.5,.62,48),new THREE.MeshBasicMaterial({color:0xe4572e,transparent:true,opacity:.9,depthWrite:false,side:THREE.DoubleSide}));
  ring.rotation.x=-PI/2;ring.visible=false;add(ring);
  anims.push((t,dt)=>{
-  tokens.forEach(k=>{if(k.userData.spin)k.userData.spin.rotation.y=t*1.4});
+  tokens.forEach(k=>{if(k.userData.spin)k.userData.spin.rotation.y=t*(k.userData.spinRate||1.4)});
   const a=tokens[active];
   if(a&&VP[active]&&!VP[active].out){ring.visible=true;ring.position.set(a.position.x,.09,a.position.z);const s=1+.12*Math.sin(t*4);ring.scale.set(s,s,s);ring.material.color.set(VP[active].col)}else ring.visible=false;
  });

@@ -344,6 +344,7 @@ function renderAuction() {
 
 /* ---------------- lobby ---------------- */
 function shapeIcon(shape, color) {
+  if (window.PIECES) return PIECES.icon(shape, color, 60, 68);
   const c = document.createElement('canvas'); c.width = 30; c.height = 34; const g = c.getContext('2d'), pr = SC.profile(shape), sx = 22, sy = 26;
   g.translate(15, 30); g.fillStyle = color; g.strokeStyle = '#3b2a1d'; g.lineWidth = 1.4; g.beginPath();
   pr.forEach(([r, y], i) => { const x = 15 + r * sx - 15; i ? g.lineTo(x, -y * sy) : g.moveTo(x, -y * sy); });
