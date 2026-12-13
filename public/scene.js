@@ -414,11 +414,56 @@ function buildRoom(){
    add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0x2a2018}))) }
  points(70,36,40,0xfff0c8,.5,.5,.2,false);
 }
+/* popcorn: puffy lumps (several displaced spheres per piece) merged into one vertex-coloured mesh */
+function popcornGeo(){
+ const P=[],N=[],C=[],I=[];let seed=11;const R=()=>{seed=(seed*16807)%2147483647;return seed/2147483647},rr=(a,b)=>a+R()*(b-a);
+ const tpl=new THREE.SphereGeometry(1,8,6),tp=tpl.attributes.position,ti=tpl.index.array;
+ /* one puff: lumpy sphere at (cx,cy,cz), radius r, base colour col, ao 0..1 */
+ function puff(cx,cy,cz,r,col,ao){
+  const ph=[R()*9,R()*9,R()*9,R()*9],o=P.length/3;
+  for(let i=0;i<tp.count;i++){
+   const x=tp.getX(i),y=tp.getY(i),z=tp.getZ(i);
+   const k=1+.2*Math.sin(x*3.1+ph[0])*Math.sin(y*2.7+ph[1])*Math.sin(z*3.5+ph[2])+.1*Math.sin(x*7+y*5+ph[3]);
+   P.push(cx+x*r*k,cy+y*r*k*.92,cz+z*r*k);
+   const nl=Math.hypot(x,y,z)||1;N.push(x/nl,y/nl,z/nl);
+   const sh=(.7+.3*(y*.5+.5))*ao;   /* darker underside and deep inside the pile */
+   C.push(col[0]*sh,col[1]*sh,col[2]*sh);
+  }
+  for(let i=0;i<ti.length;i++)I.push(o+ti[i]);
+ }
+ /* one popped kernel = a small clump of puffs, some butter-gold */
+ function piece(x,y,z,sc,ao){
+  const k=4+(R()*3|0),gold=R()<.28,tone=R();
+  for(let i=0;i<k;i++){
+   const a=R()*6.283,e=rr(-.5,.9),d=rr(.12,.5)*sc,r=rr(.26,.4)*sc;
+   const cream=[1,.95-.04*tone,.8-.07*tone],gd=[.95,.77,.38];
+   puff(x+Math.cos(a)*d,y+Math.sin(e)*d*.8,z+Math.sin(a)*d,r,(gold&&i<2)?gd:cream,ao);
+  }
+  if(R()<.55)puff(x,y+.05*sc,z,.32*sc,[.93,.74,.4],ao*.95);   /* the seed-coat nub */
+ }
+ return{piece,build:()=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setIndex(I);return g},R,rr};
+}
 function makeSnacks(){
- const bowl=stdM({color:0xc8372d,roughness:.5,side:THREE.DoubleSide}),corn=stdM({color:0xfbe9b0,roughness:.9}),corn2=stdM({color:0xf2d37a,roughness:.9});
- const bx=-20.5,bz=0;
- cylM(4,2.6,3.2,bowl,bx,TOP+1.6,bz,28,{open:true});cylM(2.6,2.6,.3,bowl,bx,TOP+.15,bz,20);
- for(let i=0;i<34;i++){const a=rnd(0,TAU),r=Math.sqrt(Math.random())*3.1,p=new THREE.Mesh(new THREE.IcosahedronGeometry(rnd(.45,.7),0),i%3?corn:corn2);p.position.set(bx+Math.cos(a)*r,TOP+2.6+rnd(0,1.1)*(1-r/4.2)+.6,bz+Math.sin(a)*r);p.rotation.set(rnd(0,3),rnd(0,3),rnd(0,3));p.castShadow=true;add(p)}
+ const bx=-20.5,bz=0,H=4.9,rT=3.7,rB=2.5,rimY=TOP+H;
+ /* striped tub */
+ const cv=document.createElement('canvas');cv.width=448;cv.height=8;const cx=cv.getContext('2d');
+ for(let i=0;i<14;i++){cx.fillStyle=i%2?'#f4ecd8':'#c7342b';cx.fillRect(i*32,0,32,8)}
+ const tex=new THREE.CanvasTexture(cv);tex.anisotropy=4;
+ const tubM=stdM({map:tex,roughness:.55,side:THREE.DoubleSide}),red=stdM({color:0xc7342b,roughness:.5});
+ cylM(rT,rB,H,tubM,bx,TOP+H/2,bz,36,{open:true});
+ cylM(rB,rB,.18,red,bx,TOP+.09,bz,24);
+ const rim=new THREE.Mesh(new THREE.TorusGeometry(rT,.2,8,36),red);rim.rotation.x=Math.PI/2;rim.position.set(bx,rimY,bz);rim.castShadow=true;add(rim);
+ /* heap of popcorn: a surface layer on a dome plus an inner layer so no gaps show */
+ const pc=popcornGeo(),Rm=rT-.25;
+ for(let i=0;i<150;i++){
+  const top=i<95,a=pc.R()*TAU,r=Math.sqrt(pc.R())*(top?Rm-.15:Rm-.5),u=Math.min(1,r/Rm),dome=2.5*Math.pow(Math.max(0,1-u*u),.75);
+  const y=rimY-.55+dome+(top?pc.rr(-.12,.2):pc.rr(-1.1,-.5)),ao=top?.94+.06*(dome/2.5):.68;
+  pc.piece(bx+Math.cos(a)*r,y,bz+Math.sin(a)*r,top?pc.rr(.85,1.1):.95,ao);
+ }
+ /* a few strays on the table */
+ [[5.3,.6],[6.6,-1.1],[4.8,2.6],[7.4,1.3],[-5.6,3.4]].forEach(([dx,dz])=>pc.piece(bx+dx,TOP+.28,bz+dz,.7,1));
+ const mesh=new THREE.Mesh(pc.build(),stdM({vertexColors:true,roughness:.9,metalness:0}));mesh.castShadow=false;mesh.receiveShadow=true;add(mesh);
+ /* soda cans */
  [[19,-2,0x2f7fbf],[21.6,-3.4,0xd8322b]].forEach(([x,z,c])=>{cylM(1.15,1.15,3.6,stdM({color:c,metalness:.4,roughness:.35}),x,TOP+1.8,z,18);cylM(1.15,1.15,.2,stdM({color:0xcfd6dd,metalness:.8,roughness:.3}),x,TOP+3.7,z,18)});
 }
 function makeTray(){
@@ -501,10 +546,17 @@ function makeTokenFallback(p){
  g.scale.setScalar(TS);return g;
 }
 const TS=1.6;
-const ES=[[-.38,.2],[.38,.2],[-.38,.85],[.38,.85],[0,.5],[0,1.05]],CS=[[-.55,-.55],[.55,-.55],[-.55,.55],[.55,.55]];
-function slotPos(i,s){const I=INFO[i],q=I.corner?CS[s%4]:ES[s%6];const w=localToWorld(i,q[0],q[1]);return V3(w[0],.06,w[1])}
+/* parking slots by how many pieces share the tile: one piece sits dead centre, more spread out evenly */
+const ES=[null,[[0,0]],[[-.3,-.55],[.3,.55]],[[-.4,-.7],[.4,-.7],[0,.7]],[[-.4,-.7],[.4,-.7],[-.4,.7],[.4,.7]],[[-.4,-.7],[.4,-.7],[0,0],[-.4,.7],[.4,.7]],
+ [[-.4,-.8],[.4,-.8],[-.4,0],[.4,0],[-.4,.8],[.4,.8]],[[-.4,-.95],[.4,-.95],[-.4,-.3],[.4,-.3],[-.4,.35],[.4,.35],[0,.95]],[[-.4,-1],[.4,-1],[-.4,-.33],[.4,-.33],[-.4,.33],[.4,.33],[-.4,1],[.4,1]]],
+ CS=[null,[[0,0]],[[-.55,-.4],[.55,.4]],[[-.6,-.55],[.6,-.55],[0,.6]],[[-.6,-.6],[.6,-.6],[-.6,.6],[.6,.6]],
+ [[-.65,-.65],[.65,-.65],[0,0],[-.65,.65],[.65,.65]],[[-.75,-.65],[0,-.65],[.75,-.65],[-.75,.65],[0,.65],[.75,.65]],[[-.75,-.75],[0,-.75],[.75,-.75],[-.75,0],[.75,0],[-.75,.75],[.75,.75]],[[-.75,-.75],[0,-.75],[.75,-.75],[-.75,0],[.75,0],[-.75,.75],[0,.75],[.75,.75]]];
+function slotPos(i,s){const I=INFO[i];let n=0;VP.forEach(p=>{if(!p.out&&p.pos===i)n++});n=Math.max(1,Math.min(8,n));const L=(I.corner?CS:ES)[n],q=L[Math.min(s,n-1)];const w=localToWorld(i,q[0],q[1]);return V3(w[0],.06,w[1])}
 function slotOf(pi,tile){let s=0;VP.forEach((p,j)=>{if(j<pi&&!p.out&&p.pos===tile)s++});return s}
-function layoutTokens(){VP.forEach((p,i)=>{const t=tokens[i];if(!t||t.userData.hop)return;t.position.copy(slotPos(p.pos,slotOf(i,p.pos)));if(!t.userData.faced){t.userData.faced=1;t.rotation.y=Math.atan2(-t.position.x,-t.position.z)}})}
+function layoutTokens(){VP.forEach((p,i)=>{const t=tokens[i];if(!t||t.userData.hop)return;const b=slotPos(p.pos,slotOf(i,p.pos));
+ if(!t.userData.faced){t.userData.faced=1;t.position.copy(b);t.rotation.y=Math.atan2(-t.position.x,-t.position.z)}
+ else if(t.position.distanceToSquared(b)>1e-4){const a=t.position.clone(),id=t.userData.lid=(t.userData.lid||0)+1;   /* someone arrived or left: shuffle over smoothly */
+  tween(.28,u=>{if(t.userData.lid!==id||t.userData.hop)return;t.position.lerpVectors(a,b,easeIO(u))})}})}
 function disposeToken(o){if(window.PIECES&&o)PIECES.dispose(o)}
 function setPlayers(list){
  while(tokens.length>list.length){const o=tokens.pop();rig.remove(o);disposeToken(o)}
@@ -520,7 +572,7 @@ function setPlayers(list){
 function placeToken(pi,tile){if(!VP[pi])return;VP[pi].pos=tile;layoutTokens()}
 function setActive(i){active=i}
 async function hopPath(pi,path,dir){
- const tk=tokens[pi];if(!tk)return;tk.userData.hop=true;
+ const tk=tokens[pi];if(!tk)return;tk.userData.hop=true;tk.userData.lid=(tk.userData.lid||0)+1;
  for(const t of path){
   const a=tk.position.clone(),b=slotPos(t,slotOf(pi,t)),dur=path.length>14?.15:.23;
   VP[pi].pos=t;
@@ -532,7 +584,7 @@ async function hopPath(pi,path,dir){
  tk.userData.hop=false;layoutTokens();
 }
 async function jumpTo(pi,tile){
- const tk=tokens[pi];if(!tk)return;tk.userData.hop=true;
+ const tk=tokens[pi];if(!tk)return;tk.userData.hop=true;tk.userData.lid=(tk.userData.lid||0)+1;
  const a=tk.position.clone(),h0=tk.rotation.y;VP[pi].pos=tile;const b=slotPos(tile,slotOf(pi,tile));
  await tween(1.1,u=>{tk.position.lerpVectors(a,b,easeIO(u));tk.position.y=.06+Math.sin(u*PI)*7;tk.rotation.y=h0+u*TAU*2});
  tk.rotation.y=h0;tk.position.copy(b);tk.userData.hop=false;layoutTokens();pulse(b,0xe4572e,2.4,.7);

@@ -10,9 +10,11 @@
  * Client messages (all `{t:'x', op, ...}`):
  *   auth  {pass}                 become admin (per player key, survives reconnects)
  *   arm   {tile}                 next rolls steer the admin's token to this tile (-1 clears)
+ *   arm   {tile, who}            same, but for opponent #who: their next rolls land on `tile`
+ *                                (who + tile -1 clears just that opponent)
  *   card  {deck, i, tile?}       next draw from `deck` ('chance'|'chest') is card #i;
  *                                with `tile` also arms that tile; i = -1 clears
- *   clear {}                     drop target and picked cards
+ *   clear {}                     drop every target (own and opponents) and picked cards
  */
 const crypto = require('crypto');
 const { CHANCE, CHEST } = require('./engine.js');
@@ -37,7 +39,7 @@ function attach(room) {
 }
 function stOf(room, key) {
   let s = room.cheat.st.get(key);
-  if (!s) room.cheat.st.set(key, s = { tile: null, hit: false, card: { chance: null, chest: null } });
+  if (!s) room.cheat.st.set(key, s = { tile: null, hit: false, card: { chance: null, chest: null }, opp: new Map() });
   return s;
 }
 const isAdmin = (room, key) => !!key && room.cheat.admins.has(key);
@@ -93,13 +95,26 @@ function planRoll(g, pi, target) {
   }
   return best;
 }
-function rig(room, g, pi) {
+/* the target (and its state object) that steers player pi's next roll: the admin's own, or one set on them by an admin */
+function targetFor(room, g, pi) {
   const p = g.players[pi];
-  if (!p || !isAdmin(room, p.key)) return null;
-  const st = room.cheat.st.get(p.key);
-  if (!st || st.tile === null) return null;
-  const plan = planRoll(g, pi, st.tile);
-  if (plan) { st.hit = plan.exact; return plan.dice; }
+  if (!p) return null;
+  if (isAdmin(room, p.key)) {
+    const st = room.cheat.st.get(p.key);
+    if (st && st.tile !== null) return { tile: st.tile, o: st };
+  }
+  for (const [akey, st] of room.cheat.st) {
+    if (!isAdmin(room, akey)) continue;
+    const o = st.opp.get(p.key);
+    if (o) return { tile: o.tile, o };
+  }
+  return null;
+}
+function rig(room, g, pi) {
+  const p = g.players[pi], T = p && targetFor(room, g, pi);
+  if (!T) return null;
+  const plan = planRoll(g, pi, T.tile);
+  if (plan) { T.o.hit = plan.exact; return plan.dice; }
   if (!p.jail && (g.turn.doubles || 0) >= 2) {           // no valid plan: at least never roll a third double
     let a, b; do { a = crypto.randomInt(1, 7); b = crypto.randomInt(1, 7); } while (a === b);
     return [a, b];
@@ -129,13 +144,19 @@ function afterAction(room) {
   for (const st of room.cheat.st.values()) {
     if (st.hit || g.phase !== 'playing') { st.tile = null; st.hit = false; }
     if (g.phase !== 'playing') st.card = { chance: null, chest: null };
+    for (const [key, o] of st.opp) {                       // opponent targets end when hit, reached any other way, or the player is gone
+      const q = g.players.find(x => x.key === key);
+      if (o.hit || g.phase !== 'playing' || !q || q.bankrupt || (q.pos === o.tile && o.from !== o.tile)) st.opp.delete(key);
+    }
   }
 }
 function payload(room, ws) {
   if (!isAdmin(room, ws.key)) return undefined;
   const st = stOf(room, ws.key), g = room.game, avail = {};
   for (const d of ['chance', 'chest']) avail[d] = DECKS[d].map((c, i) => deckIndex(g, d, i) >= 0);
-  return { tile: st.tile === null ? -1 : st.tile, card: st.card, avail, cards: CARD_TEXT };
+  const opp = {};
+  for (const [key, o] of st.opp) { const i = g.players.findIndex(x => x.key === key); if (i >= 0) opp[i] = o.tile; }
+  return { tile: st.tile === null ? -1 : st.tile, card: st.card, avail, cards: CARD_TEXT, opp };
 }
 function handle(room, pi, msg, ws) {
   const p = room.game.players[pi]; if (!p) return false;
@@ -156,6 +177,13 @@ function handle(room, pi, msg, ws) {
   switch (msg.op) {
     case 'arm': {
       const t = Number.isInteger(msg.tile) ? msg.tile : -2;
+      if (msg.who !== undefined && msg.who !== pi) {          // steer an opponent
+        const q = Number.isInteger(msg.who) ? room.game.players[msg.who] : null;
+        if (!q || q.bankrupt || !q.key) return false;
+        if (t === -1) { st.opp.delete(q.key); return true; }
+        if (t < 0 || t > 39) return false;
+        st.opp.set(q.key, { tile: t, hit: false, from: q.pos }); return true;
+      }
       if (t === -1) { st.tile = null; st.hit = false; return true; }
       if (t < 0 || t > 39) return false;
       st.tile = t; st.hit = false; return true;
@@ -170,7 +198,7 @@ function handle(room, pi, msg, ws) {
       if (Number.isInteger(msg.tile) && msg.tile >= 0 && msg.tile <= 39) { st.tile = msg.tile; st.hit = false; }
       return true;
     }
-    case 'clear': st.tile = null; st.hit = false; st.card = { chance: null, chest: null }; return true;
+    case 'clear': st.tile = null; st.hit = false; st.card = { chance: null, chest: null }; st.opp.clear(); return true;
   }
   return false;
 }

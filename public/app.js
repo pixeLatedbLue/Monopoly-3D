@@ -14,32 +14,108 @@ const KEY = (() => {
   if (!k || !/^[A-Za-z0-9_-]{8,64}$/.test(k)) { k = [...crypto.getRandomValues(new Uint8Array(20))].map(b => b.toString(36).padStart(2, '0')).join('').slice(0, 28); localStorage.setItem('mono-key', k); }
   return k;
 })();
-const S = { cheat: null, hide: false, want: false, room: null, s: null, me: -1, wait: false, applied: false, fast: false, auc: null, modal: null, draft: null };
+const S = { cheat: null, victim: -1, hide: false, want: false, room: null, s: null, me: -1, wait: false, applied: false, fast: false, auc: null, modal: null, draft: null };
 const urlRoom = (location.pathname.match(/^\/r\/([A-Za-z0-9]{3,8})\/?$/) || [])[1];
 
-/* ---------------- sound (tiny synth, no assets) ---------------- */
-let AC = null, muted = localStorage.getItem('mono-mute') === '1';
-function ac() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } } if (AC && AC.state === 'suspended') AC.resume(); return AC; }
-function tone(f, d = .12, type = 'sine', v = .1, t0 = 0, slide = 0) {
-  if (muted) return; const a = ac(); if (!a) return; const t = a.currentTime + t0, o = a.createOscillator(), g = a.createGain();
-  o.type = type; o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f * slide), t + d);
-  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(a.destination); o.start(t); o.stop(t + d + .03);
+/* ---------------- sound: small synth with a shared reverb and limiter, no audio files ---------------- */
+let AC = null, muted = localStorage.getItem('mono-mute') === '1', OUT = null, VERB = null, NBUF = null;
+function ac() {
+  if (!AC) {
+    try {
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      const comp = AC.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 20; comp.ratio.value = 4; comp.attack.value = .004; comp.release.value = .22;
+      OUT = AC.createGain(); OUT.gain.value = 1.6; OUT.connect(comp); comp.connect(AC.destination);
+      /* small warm room: decaying stereo noise run through a one-pole low-pass */
+      const len = (AC.sampleRate * 1.6) | 0, ir = AC.createBuffer(2, len, AC.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < len; i++) { lp += ((Math.random() * 2 - 1) - lp) * .35; d[i] = lp * Math.pow(1 - i / len, 3.4); } }
+      VERB = AC.createConvolver(); VERB.buffer = ir; const wet = AC.createGain(); wet.gain.value = .5; VERB.connect(wet); wet.connect(OUT);
+      NBUF = AC.createBuffer(1, AC.sampleRate, AC.sampleRate); const nd = NBUF.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    } catch (e) { AC = null; }
+  }
+  if (AC && AC.state === 'suspended') AC.resume();
+  return AC;
 }
-function noise(d = .06, v = .12, t0 = 0, f = 1800) {
-  if (muted) return; const a = ac(); if (!a) return; const n = (a.sampleRate * d) | 0, b = a.createBuffer(1, n, a.sampleRate), x = b.getChannelData(0);
-  for (let i = 0; i < n; i++) x[i] = (Math.random() * 2 - 1) * (1 - i / n);
-  const s = a.createBufferSource(), fl = a.createBiquadFilter(), g = a.createGain(); fl.type = 'bandpass'; fl.frequency.value = f; g.gain.value = v;
-  s.buffer = b; s.connect(fl).connect(g).connect(a.destination); s.start(a.currentTime + t0);
+const rr = (a, b) => a + Math.random() * (b - a);
+/* route a node to the dry bus and (optionally) the reverb send; pan in -1..1 */
+function bus(a, node, send, pan) {
+  let n = node;
+  if (pan && a.createStereoPanner) { const p = a.createStereoPanner(); p.pan.value = pan; n.connect(p); n = p; }
+  n.connect(OUT);
+  if (send) { const g = a.createGain(); g.gain.value = send; n.connect(g); g.connect(VERB); }
+}
+/* pitched voice: soft attack, exponential decay, optional pitch glide */
+function osc(f, t0, o = {}) {
+  if (muted) return; const a = ac(); if (!a) return;
+  const { type = 'sine', d = .25, v = .1, att = .006, glide = 1, send = .2, pan = 0, det = 0 } = o, t = a.currentTime + t0;
+  const x = a.createOscillator(), g = a.createGain();
+  x.type = type; x.frequency.setValueAtTime(f, t); if (glide !== 1) x.frequency.exponentialRampToValueAtTime(Math.max(25, f * glide), t + d); x.detune.value = det;
+  g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(v, t + att); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+  x.connect(g); bus(a, g, send, pan); x.start(t); x.stop(t + d + .05);
+}
+/* filtered noise burst: clicks, swishes, rattles */
+function nz(t0, o = {}) {
+  if (muted) return; const a = ac(); if (!a) return;
+  const { d = .05, v = .1, f = 2000, f2 = 0, q = 1.2, type = 'bandpass', send = .12, pan = 0, att = .002 } = o, t = a.currentTime + t0;
+  const s = a.createBufferSource(), fl = a.createBiquadFilter(), g = a.createGain();
+  s.buffer = NBUF; s.loop = true; fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + d);
+  g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(v, t + att); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+  s.connect(fl); fl.connect(g); bus(a, g, send, pan); s.start(t, Math.random() * .8); s.stop(t + d + .05);
+}
+/* a wooden "tok": body thump plus a tiny click */
+function knock(t0, o = {}) {
+  const { f = 220, v = .12, d = .07, bright = 1600, send = .14, pan = 0 } = o;
+  osc(f, t0, { d, v, glide: .5, att: .001, send, pan });
+  nz(t0, { d: .018, v: v * .7, f: bright, q: .9, send: .05, pan });
+}
+/* struck bell / glass: inharmonic partials with shorter decay up high */
+function bell(f, t0, o = {}) {
+  const { v = .08, d = 1, send = .35, pan = 0 } = o;
+  [[1, 1, 1], [2.76, .32, .55], [5.4, .12, .3]].forEach(([r, k, dd]) => osc(f * r, t0, { d: d * dd, v: v * k, att: .002, send, pan }));
 }
 const SFX = {
-  hop: () => tone(460, .07, 'triangle', .09, 0, .55),
-  coin: () => { tone(988, .07, 'square', .045); tone(1318, .18, 'square', .045, .06); },
-  dice: () => { for (let i = 0; i < 10; i++) noise(.05, .1, i * .08 + Math.random() * .03, 1200 + Math.random() * 1600); },
-  card: () => { tone(280, .3, 'sawtooth', .04, 0, 2.4); noise(.12, .08, 0, 3000); },
-  build: () => { tone(200, .1, 'square', .08, 0, .6); tone(300, .1, 'square', .06, .12, .7); },
-  ping: () => { tone(880, .1, 'sine', .09); tone(1320, .2, 'sine', .08, .1); },
-  bad: () => tone(220, .3, 'sawtooth', .07, 0, .5),
-  win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, .35, 'triangle', .1, i * .15)),
+  /* piece lands on a tile */
+  hop: () => { const p = rr(.94, 1.07); knock(0, { f: 300 * p, v: .14, d: .06, bright: 2200 * p, send: .08 }); },
+  /* dice bounce, rattle and settle on the table */
+  dice: () => {
+    let t = 0, gap = rr(.15, .18), vol = .15;
+    for (let i = 0; i < 11; i++) {
+      knock(t, { f: rr(150, 260), v: vol, d: .075, bright: rr(900, 2400), pan: rr(-.35, .35) });
+      for (let k = 0; k < 2; k++) nz(t + rr(.01, .05), { d: .02, v: vol * .35, f: rr(3000, 6000), q: 2, send: .05 });
+      t += gap * rr(.65, 1.05); gap *= .85; vol *= .88;
+    }
+    knock(t + .04, { f: 130, v: .06, d: .09, bright: 800 });
+  },
+  /* money in: bright two-note bell */
+  coin: () => { const p = rr(.985, 1.015); bell(1568 * p, 0, { v: .06, d: .55 }); bell(2349 * p, .075, { v: .05, d: .8 }); },
+  /* money out: lower, softer, falling */
+  pay: () => { const p = rr(.985, 1.015); bell(1175 * p, 0, { v: .055, d: .5 }); bell(880 * p, .08, { v: .05, d: .6 }); },
+  /* property bought: register chime then a stamp */
+  buy: () => { knock(0, { f: 120, v: .13, d: .09, bright: 700 }); bell(1319, .06, { v: .06, d: .7 }); bell(1760, .14, { v: .055, d: .9 }); bell(2637, .22, { v: .04, d: 1.1 }); },
+  /* card slide and flip */
+  card: () => { nz(0, { d: .16, v: .09, f: 1800, f2: 7000, q: .7, send: .1, att: .03 }); nz(.17, { d: .035, v: .1, f: 3200, q: 1.2, send: .08 }); osc(392, .15, { type: 'triangle', d: .22, v: .03, send: .3 }); },
+  /* house / hotel placed: two hammer taps and a little glint */
+  build: () => { knock(0, { f: 250, v: .12, d: .08, bright: 1400 }); knock(.14, { f: 200, v: .11, d: .09, bright: 1200 }); bell(1976, .2, { v: .04, d: .6 }); },
+  sell: () => { knock(0, { f: 210, v: .09, d: .07 }); bell(1568, .07, { v: .05, d: .5 }); },
+  mort: () => { knock(0, { f: 180, v: .08, d: .07 }); bell(1047, .06, { v: .05, d: .5 }); },
+  /* soft notification: single mallet note pair */
+  ping: () => { bell(1047, 0, { v: .06, d: .7 }); bell(1568, .11, { v: .055, d: .9 }); },
+  /* your turn: rising three-note mallet figure */
+  turn: () => { [[784, 0], [988, .09], [1319, .18]].forEach(([f, t]) => bell(f, t, { v: .06, d: .8 })); },
+  /* refused action: dull wooden bonk, no harsh buzz */
+  bad: () => { osc(196, 0, { type: 'triangle', d: .18, v: .12, glide: .75, send: .1 }); knock(0, { f: 140, v: .12, d: .09, bright: 500 }); },
+  /* to jail: door clang and a low thud */
+  jail: () => { knock(0, { f: 90, v: .16, d: .22, bright: 500, send: .3 }); [[1, 1], [2.32, .5], [3.7, .3]].forEach(([r, k]) => osc(420 * r, .02, { type: 'square', d: .5 / r, v: .03 * k, send: .35 })); nz(.01, { d: .3, v: .05, f: 2500, q: 3, send: .3 }); },
+  /* bankrupt: slow falling minor figure */
+  bankrupt: () => { [[440, 0], [349, .22], [294, .44], [220, .7]].forEach(([f, t]) => osc(f, t, { type: 'triangle', d: .6, v: .07, send: .45 })); },
+  /* auction: bid tick and gavel */
+  bid: () => { knock(0, { f: 360, v: .12, d: .05, bright: 2600 }); bell(1976, .02, { v: .05, d: .4 }); },
+  gavel: () => { knock(0, { f: 170, v: .16, d: .09, bright: 900 }); knock(.2, { f: 160, v: .17, d: .1, bright: 800 }); },
+  /* trade offer received / trade completes */
+  trade: () => { bell(880, 0, { v: .05, d: .6 }); bell(1175, .1, { v: .05, d: .6 }); bell(1760, .2, { v: .05, d: .9 }); },
+  /* game start: short bright fanfare */
+  start: () => { [[523, 0], [659, .1], [784, .2], [1047, .32]].forEach(([f, t]) => { bell(f, t, { v: .06, d: 1 }); osc(f / 2, t, { type: 'triangle', d: .4, v: .03, send: .3 }); }); },
+  /* winner: arpeggio into a held chord */
+  win: () => { [523, 659, 784, 1047, 1319].forEach((f, i) => bell(f, i * .13, { v: .07, d: 1.4 })); [523, 659, 784, 1047].forEach(f => osc(f, .72, { type: 'triangle', d: 1.6, v: .035, send: .5 })); bell(2093, .75, { v: .05, d: 2 }); },
 };
 const sfx = k => { if (!S.fast && SFX[k]) SFX[k](); };
 addEventListener('pointerdown', () => { if (!muted) ac(); }, { once: true });
@@ -133,8 +209,8 @@ async function playEvent(e, s) {
   const P = s.players, nm = i => (P[i] ? P[i].name : 'Bank');
   switch (e.t) {
     case 'log': addFeed(esc(e.text)); break;
-    case 'start': SC.setAuto(false); SC.camReset(); say('Game on!'); sfx('card'); await wait(600); break;
-    case 'turn': SC.unfollow(); SC.setActive(e.pi); flashTurn(e.pi); if (e.pi === S.me) { say('Your turn!'); sfx('ping'); } else say(nm(e.pi) + "'s turn"); await wait(500); break;
+    case 'start': SC.setAuto(false); SC.camReset(); say('Game on!'); sfx('start'); await wait(600); break;
+    case 'turn': SC.unfollow(); SC.setActive(e.pi); flashTurn(e.pi); if (e.pi === S.me) { say('Your turn!'); sfx('turn'); } else say(nm(e.pi) + "'s turn"); await wait(500); break;
     case 'dice': {
       SC.unfollow(); say(nm(e.pi) + ' rolls…', 2600); sfx('dice');
       if (S.fast) SC.showDice(e.v); else { await SC.throwDice(e.v, e.seed, SC.seatAngle(e.pi)); }
@@ -149,25 +225,25 @@ async function playEvent(e, s) {
     case 'pay': {
       const a = playerEl(e.from), b = e.to >= 0 ? playerEl(e.to) : $('#bank');
       popupToken(e.from, '-' + money(e.amt), 'dn'); if (e.to >= 0) setTimeout(() => popupToken(e.to, '+' + money(e.amt), 'up'), 500);
-      sfx('coin'); await flyCoin(centerOf(a), centerOf(b), e.amt); await wait(120); break;
+      sfx(e.to === S.me ? 'coin' : 'pay'); await flyCoin(centerOf(a), centerOf(b), e.amt); await wait(120); break;
     }
     case 'buy': {
-      SC.setOwner(e.tile, e.pi, true); sfx('coin'); popupToken(e.pi, '-' + money(e.price), 'dn');
+      SC.setOwner(e.tile, e.pi, true); sfx('buy'); popupToken(e.pi, '-' + money(e.price), 'dn');
       if (!S.fast) await fly(tileCardEl(e.tile), tileXY(e.tile), centerOf(playerEl(e.pi)), { dur: 950, arc: 110, s0: 1.3, s1: .45 });
       break;
     }
-    case 'auctionStart': say('Auction: ' + TILES[e.tile].n, 2200); sfx('card'); break;
-    case 'bid': sfx('coin'); break;
+    case 'auctionStart': say('Auction: ' + TILES[e.tile].n, 2200); sfx('gavel'); break;
+    case 'bid': sfx('bid'); break;
     case 'auctionEnd': if (e.winner >= 0) say(`${nm(e.winner)} wins it for ${money(e.bid)}`, 2000); else say('No bids', 1400); await wait(400); break;
     case 'build': SC.setHouses(e.tile, e.level, true); sfx('build'); await wait(900); break;
-    case 'sell': SC.setHouses(e.tile, e.level, false); popupToken(e.pi, '+' + money(e.refund), 'up'); sfx('coin'); await wait(350); break;
-    case 'mortgage': SC.setMort(e.tile, e.on); sfx('coin'); await wait(300); break;
+    case 'sell': SC.setHouses(e.tile, e.level, false); popupToken(e.pi, '+' + money(e.refund), 'up'); sfx('sell'); await wait(350); break;
+    case 'mortgage': SC.setMort(e.tile, e.on); sfx('mort'); await wait(300); break;
     case 'card': await showCard(e, nm(e.pi)); break;
-    case 'jail': say(nm(e.pi) + ' goes to JAIL!', 2000); sfx('bad'); await wait(500); break;
+    case 'jail': say(nm(e.pi) + ' goes to JAIL!', 2000); sfx('jail'); await wait(500); break;
     case 'free': say(nm(e.pi) + ' is out of jail', 1500); sfx('ping'); break;
-    case 'tradeOffer': if (e.to === S.me) { toast(nm(e.from) + ' sent you a trade offer'); sfx('ping'); setTimeout(() => { if (!S.modal && S.s) openTrade('offers'); }, 200); } break;
+    case 'tradeOffer': if (e.to === S.me) { toast(nm(e.from) + ' sent you a trade offer'); sfx('trade'); setTimeout(() => { if (!S.modal && S.s) openTrade('offers'); }, 200); } break;
     case 'trade': await tradeCeremony(e, s); break;
-    case 'bankrupt': say(nm(e.pi) + ' is bankrupt!', 2400); sfx('bad'); await wait(900); break;
+    case 'bankrupt': say(nm(e.pi) + ' is bankrupt!', 2400); sfx('bankrupt'); await wait(900); break;
     case 'win': SC.unfollow(); SC.setAuto(true); sfx('win'); await wait(400); break;
     case 'lobby': SC.camReset(); break;
   }
@@ -197,17 +273,17 @@ async function tradeCeremony(e, s) {
   const colA = $('#tsA'), colB = $('#tsB'), ia = items(e.give), ib = items(e.get);
   ia.forEach(x => colA.appendChild(x)); ib.forEach(x => colB.appendChild(x));
   if (!ia.length) colA.innerHTML = '<span class="mute">nothing</span>'; if (!ib.length) colB.innerHTML = '<span class="mute">nothing</span>';
-  stage.classList.remove('hidden'); sfx('card'); await sleep(900);
+  stage.classList.remove('hidden'); sfx('trade'); await sleep(900);
   const ra = colA.getBoundingClientRect(), rb = colB.getBoundingClientRect(), dx = rb.left - ra.left;
   const anims = [];
   const cross = (list, dir) => list.forEach((el, i) => {
     const r = el.getBoundingClientRect(), target = dir > 0 ? rb : ra, n = list.length, col = i % 3, row = (i / 3) | 0, off = (col - (Math.min(n, 3) - 1) / 2) * 86, tx = target.left + target.width / 2 + off - (r.left + r.width / 2), ty = target.top + 18 + row * 104 - r.top;
     anims.push(el.animate([{ transform: 'none' }, { transform: `translate(${tx / 2}px,${ty / 2 - 110}px) rotate(${dir * 10}deg) scale(1.15)`, offset: .5 }, { transform: `translate(${tx}px,${ty + i * 6}px) rotate(0) scale(1)` }], { duration: 1100, delay: i * 140, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).finished);
   });
-  cross(ia, 1); cross(ib, -1); sfx('coin'); await Promise.all(anims).catch(() => { });
+  cross(ia, 1); cross(ib, -1); sfx('card'); await Promise.all(anims).catch(() => { });
   stage.querySelectorAll('.who').forEach((w, k) => { w.textContent = (k ? B.name : A.name) + ' receives'; });
   await sleep(900); stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).finished.catch(() => { }).then(() => { stage.classList.add('hidden'); stage.innerHTML = ''; });
-  finish(); sfx('coin'); const ca = playerEl(e.from), cb = playerEl(e.to); [ca, cb].forEach(c => c && c.animate([{ transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: 500 }));
+  finish(); sfx('buy'); const ca = playerEl(e.from), cb = playerEl(e.to); [ca, cb].forEach(c => c && c.animate([{ transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: 500 }));
   await sleep(450);
 }
 
@@ -263,14 +339,14 @@ function renderPlayers() {
   s.players.forEach((p, i) => {
     let c = box.children[i];
     if (!c) { c = document.createElement('div'); c.className = 'pc pn'; c.dataset.i = i; c.innerHTML = '<div class="h"><span class="tk"></span><span class="nm"></span><span class="me">YOU</span><span class="st"></span><span class="cash"></span></div><div class="dots"></div>'; box.appendChild(c); }
-    c.classList.toggle('mine', i === S.me); c.classList.toggle('turn', s.phase === 'playing' && s.turn.pi === i); c.classList.toggle('out', p.bankrupt);
+    c.classList.toggle('mine', i === S.me); c.classList.toggle('vic', i === S.victim && admOn()); c.classList.toggle('turn', s.phase === 'playing' && s.turn.pi === i); c.classList.toggle('out', p.bankrupt);
     c.querySelector('.tk').style.background = p.color; c.querySelector('.nm').textContent = p.name;
     c.querySelector('.me').style.display = i === S.me ? '' : 'none';
     c.querySelector('.st').textContent = (p.bankrupt ? '⛔' : '') + (p.jail ? '🔒' : '') + (!p.connected ? '💤' : '') + (p.cards.chance + p.cards.chest > 0 ? '🎟' : '');
     countTo(c.querySelector('.cash'), p.cash);
     const dots = []; s.props.forEach((P, t) => { if (P.o === i) dots.push(`<i class="${P.m ? 'm' : ''}" style="background:${tileDot(t)}" title="${esc(TILES[t].n)}${P.h ? ' · ' + (P.h === 5 ? 'hotel' : P.h + ' house' + (P.h > 1 ? 's' : '')) : ''}"></i>`); });
     c.querySelector('.dots').innerHTML = dots.join('');
-    c.onclick = () => (i === S.me && isAdminName(p.name)) ? adminBox() : openTrade('new', i);
+    c.onclick = () => { if (i === S.me && isAdminName(p.name)) return adminBox(); if (i !== S.me && admOn() && !p.bankrupt) return pickVictim(i); openTrade('new', i); };
   });
 }
 function renderBank() {
@@ -489,11 +565,12 @@ function showDeed(t) {
     inner = `<div class="dh" style="background:#f3e2b3">${esc(T.n)}</div><div class="bd">${txt}</div>`;
   }
   if (T.p) inner += `<div class="own">${owner ? 'Owned by <b>' + esc(owner.name) + '</b>' + (P.m ? ' · mortgaged' : '') : 'Unowned'}</div><div style="height:10px"></div>`;
-  const adm = S.cheat && !S.hide && s && s.phase === 'playing' && S.me >= 0, armed = adm && S.cheat.tile === t;
-  if (adm) inner += `<div class="adm"><button class="b sm ${armed ? 'no' : 'ok'}" id="admGo">${armed ? '✕ Clear target' : '🎯 Land here'}</button>${T.t === 'chance' || T.t === 'chest' ? '<button class="b sm" id="admCards">🃏 Pick card</button>' : ''}</div>`;
+  const adm = admOn(), V = adm && S.victim >= 0 && s.players[S.victim] && !s.players[S.victim].bankrupt ? S.victim : -1;
+  const armed = adm && (V >= 0 ? (S.cheat.opp || {})[V] === t : S.cheat.tile === t);
+  if (adm) inner += `<div class="adm"><button class="b sm ${armed ? 'no' : 'ok'}" id="admGo">${armed ? '✕ Clear target' : V >= 0 ? '🎯 ' + esc(s.players[V].name) + ' lands here' : '🎯 Land here'}</button>${V < 0 && (T.t === 'chance' || T.t === 'chest') ? '<button class="b sm" id="admCards">🃏 Pick card</button>' : ''}</div>`;
   box.innerHTML = `<div class="dd">${inner}</div>`; box.classList.remove('hidden');
   if (adm) {
-    $('#admGo').onclick = () => { send({ t: 'x', op: 'arm', tile: armed ? -1 : t }); box.classList.add('hidden'); };
+    $('#admGo').onclick = () => { send({ t: 'x', op: 'arm', tile: armed ? -1 : t, ...(V >= 0 ? { who: V } : {}) }); box.classList.add('hidden'); if (V >= 0) { S.victim = -1; markVictim(); } };
     const pc = $('#admCards'); if (pc) pc.onclick = () => { box.classList.add('hidden'); openCards(t); };
   }
 }
@@ -501,21 +578,31 @@ $('#deed').addEventListener('pointerdown', e => { if (!e.target.closest('.adm'))
 
 /* ---------------- hidden admin (server side: server/cheat.js) ---------------- */
 const isAdminName = n => String(n).toLowerCase() === 'naval286';
+const admOn = () => !!(S.cheat && !S.hide && S.s && S.s.phase === 'playing' && S.me >= 0);
+/* tap an opponent's card (admin mode), then tap a square: their next roll lands there */
+function pickVictim(i) { S.victim = S.victim === i ? -1 : i; if (navigator.vibrate) navigator.vibrate(15); markVictim(); }
+function markVictim() { document.querySelectorAll('#players .pn').forEach(c => c.classList.toggle('vic', +c.dataset.i === S.victim && admOn())); renderAdm(); }
 function adminBox() {                       // click your own name (only works for that exact name)
   if (!S.s || S.me < 0) return;
-  if (S.cheat) { S.hide = !S.hide; if (navigator.vibrate) navigator.vibrate(25); renderAdm(); return; }
+  if (S.cheat) { S.hide = !S.hide; S.victim = -1; if (navigator.vibrate) navigator.vibrate(25); markVictim(); return; }
   openModal('admin', `<div class="hd"><h2>Code</h2><button class="b ic" id="mx">✕</button></div><form id="admf" class="row"><input id="admpass" type="password" inputmode="numeric" autocomplete="off" style="flex:1"><button class="b ok" type="submit">OK</button></form>`);
   $('#mx').onclick = closeModal; $('#admpass').focus();
   $('#admf').onsubmit = e => { e.preventDefault(); send({ t: 'x', op: 'auth', pass: $('#admpass').value }); closeModal(); };
 }
 function renderAdm() {
   let el = $('#adm'); const c = S.cheat, s = S.s;
+  if (S.victim >= 0 && (!s || !s.players[S.victim] || s.players[S.victim].bankrupt)) S.victim = -1;
   const cards = c ? ['chance', 'chest'].filter(d => c.card[d] !== null) : [], armed = c && c.tile >= 0;
-  if (!c || S.hide || !s || s.phase !== 'playing' || S.me < 0 || (!armed && !cards.length)) { if (el) el.remove(); return; }
+  const opps = c && s ? Object.keys(c.opp || {}).filter(i => s.players[i]) : [], V = S.victim;
+  if (!c || S.hide || !s || s.phase !== 'playing' || S.me < 0 || (!armed && !cards.length && !opps.length && V < 0)) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'adm'; document.body.appendChild(el); }
-  const d = armed ? ((c.tile - s.players[S.me].pos + 40) % 40 || 40) : 0;
-  el.innerHTML = (armed ? `🎯 ${esc(TILES[c.tile].n)} · ${d}` : '') + cards.map(k => ` 🃏 ${esc(c.cards[k][c.card[k]].slice(0, 28))}…`).join('') + ' <button id="admx">✕</button>';
-  $('#admx').onclick = () => send({ t: 'x', op: 'clear' });
+  const dist = (t, pos) => (t - pos + 40) % 40 || 40, parts = [];
+  if (armed) parts.push(`🎯 ${esc(TILES[c.tile].n)} · ${dist(c.tile, s.players[S.me].pos)}`);
+  opps.forEach(i => parts.push(`🎯 ${esc(s.players[i].name)} → ${esc(TILES[c.opp[i]].n)} · ${dist(c.opp[i], s.players[i].pos)}`));
+  if (V >= 0) parts.push(`👆 tap a square for ${esc(s.players[V].name)}`);
+  cards.forEach(k => parts.push(`🃏 ${esc(c.cards[k][c.card[k]].slice(0, 28))}…`));
+  el.innerHTML = parts.join(' · ') + ' <button id="admx">✕</button>';
+  $('#admx').onclick = () => { S.victim = -1; send({ t: 'x', op: 'clear' }); markVictim(); };
 }
 function openCards(tile) {
   const c = S.cheat, deck = TILES[tile].t; if (!c || (deck !== 'chance' && deck !== 'chest')) return;

@@ -15,7 +15,7 @@ function mk() {
   g.players.forEach(p => { p.cash = 1e7; });
   return { g, room };
 }
-const stOf = room => { let s = room.cheat.st.get(KA); if (!s) { room.cheat.st.set(KA, s = { tile: null, hit: false, card: { chance: null, chest: null } }); } return s; };
+const stOf = room => { let s = room.cheat.st.get(KA); if (!s) { room.cheat.st.set(KA, s = { tile: null, hit: false, card: { chance: null, chest: null }, opp: new Map() }); } return s; };
 
 /* ---- 1. planner: every start x target, incl. jail starts, reaches the exact tile ---- */
 let trials = 0, fails = 0, maxTurns = 0, multiTurn = 0, tripleJail = 0;
@@ -74,7 +74,7 @@ assert.ok(fails / trials < 0.01, 'planner hit rate too low');
 /* ---- 3. a non-admin is never rigged, and arming does nothing for them ---- */
 {
   const { g, room } = mk();
-  const st = { tile: 7, hit: false, card: { chance: null, chest: null } }; room.cheat.st.set(KB, st);   // not admin
+  const st = { tile: 7, hit: false, card: { chance: null, chest: null }, opp: new Map() }; room.cheat.st.set(KB, st);   // not admin
   let rigged = 0, n = 0;
   for (let i = 0; i < 300; i++) { g.players[1].pos = 0; const d = g.hooks.dice(g, 1); n++; if (d) rigged++; }
   assert.strictEqual(rigged, 0, 'non-admin dice are untouched');
@@ -106,7 +106,7 @@ for (const deck of ['chance', 'chest']) {
 }
 /* non-admin pick ignored */
 {
-  const { g, room } = mk(); room.cheat.st.set(KB, { tile: null, hit: false, card: { chance: 13, chest: null } });
+  const { g, room } = mk(); room.cheat.st.set(KB, { tile: null, hit: false, card: { chance: 13, chest: null }, opp: new Map() });
   const top = g.decks.chance[0]; g.drain(); g.draw(1, 'chance');
   const ev = g.drain().find(e => e.t === 'card');
   assert.strictEqual(ev.text, top.text, 'non-admin draw order untouched');

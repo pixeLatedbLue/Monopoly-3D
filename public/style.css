@@ -69,6 +69,7 @@ input:focus,select:focus{border-color:var(--ac)}
 .pc{position:relative;padding:8px 10px;transition:transform .2s,box-shadow .2s;border-radius:16px}
 .pc.turn{transform:translateX(6px);box-shadow:0 5px 0 var(--ac),0 0 0 4px rgba(228,87,46,.35),0 14px 24px rgba(40,22,8,.35);border-color:var(--ac)}
 .pc.out{opacity:.45;filter:grayscale(.8)}
+.pc.vic{outline:3px dashed var(--ac);outline-offset:3px}
 .pc .h{display:flex;align-items:center;gap:8px}
 .pc .nm{font-family:var(--fd);font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc .cash{font-family:var(--fd);font-weight:700;font-size:17px}
