@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#3a2a1c">
+<title>Monopoly 3D</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%23e4572e%27/%3E%3Ctext x=%2732%27 y=%2746%27 font-size=%2740%27 text-anchor=%27middle%27 font-family=%27Arial%27 font-weight=%27bold%27 fill=%27%23fff4de%27%3EM%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<canvas id="gl" aria-label="3D Monopoly table. Drag to orbit, scroll or pinch to zoom, right-drag or shift-drag to pan."></canvas>
+<div id="conn" class="hidden">Reconnecting…</div>
+
+<section id="landing" class="screen hidden">
+  <div class="pn card">
+    <h1>MONOPOLY</h1>
+    <div class="tag">CLASSIC EDITION · 3D</div>
+    <label for="name">Your name</label>
+    <input id="name" type="text" maxlength="14" placeholder="e.g. Naval" autocomplete="off">
+    <div id="newwrap">
+      <div style="height:14px"></div>
+      <button id="create" class="b big" style="width:100%">Create a game</button>
+      <div class="or">OR JOIN</div>
+      <div class="row"><input id="joincode" type="text" maxlength="8" placeholder="Room code" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em"><button id="join" class="b">Join</button></div>
+    </div>
+    <div id="joinonly" class="hidden"><div style="height:14px"></div><button id="joinhere" class="b big" style="width:100%">Join game <span id="jcode"></span></button></div>
+    <div id="lerr" class="err"></div>
+  </div>
+</section>
+
+<section id="lobby" class="screen hidden">
+  <div class="pn card">
+    <h1>MONOPOLY · LOBBY</h1>
+    <div>
+      <h3>Players <span id="plcount" class="mute"></span></h3>
+      <div id="plist"></div>
+      <h3 style="margin-top:12px">Your look</h3>
+      <div id="colors" class="pick"></div>
+      <div id="shapes" class="pick"></div>
+    </div>
+    <div>
+      <h3>Invite friends</h3>
+      <div class="code" id="lcode"></div>
+      <div class="link"><input id="linkbox" type="text" readonly><button id="copy" class="b sm">Copy</button></div>
+      <div class="row" style="margin-top:8px"><button id="share" class="b sm" style="flex:1">Share link</button><button id="wa" class="b sm" style="flex:1">WhatsApp</button></div>
+      <h3 style="margin-top:14px">House rules <span id="hostnote" class="mute"></span></h3>
+      <div id="rules"></div>
+      <div style="height:12px"></div>
+      <button id="start" class="b big" style="width:100%">Start game</button>
+      <div id="lwait" class="mute" style="text-align:center;margin-top:8px"></div>
+      <div id="lleave" class="row" style="margin-top:10px;justify-content:center"><button id="leave1" class="b sm">Leave</button></div>
+    </div>
+  </div>
+</section>
+
+<div id="hud" class="hidden">
+  <div id="top">
+    <div class="pn brand">MONOPOLY</div>
+    <div class="pn" id="roomchip" title="Copy invite link"><span class="rl">ROOM </span><b id="rc"></b></div>
+    <div class="pn" id="bank"><span><b id="bh">32</b>houses</span><span><b id="bo">12</b>hotels</span><span id="pot" class="hidden"><b id="pv">$0</b>pot</span></div>
+    <div class="sp"></div>
+    <button id="bFeed" class="b ic" title="Event feed">💬</button>
+    <button id="bFollow" class="b ic on" title="Camera follows the action">🎥</button>
+    <button id="bHome" class="b ic" title="Reset camera">⌂</button>
+    <button id="bSound" class="b ic" title="Sound">🔊</button>
+    <button id="bLeave" class="b ic" title="Leave">⎋</button>
+  </div>
+  <aside id="players"></aside>
+  <aside id="side" class="pn"><h3>Table talk</h3><ol id="feed"></ol><form id="chat"><input id="chatin" type="text" maxlength="120" placeholder="Say something…" autocomplete="off"><button class="b sm">Send</button></form></aside>
+  <div id="banner"></div>
+  <div id="debt" class="pn hidden"></div>
+  <footer id="actions" class="pn"></footer>
+</div>
+
+<div id="auction" class="pn hidden"></div>
+<div id="deed" class="hidden"></div>
+<div id="cardflip" class="hidden"></div>
+<div id="tradeStage" class="hidden"></div>
+<div id="modal" class="hidden"><div id="sheet" class="pn"></div></div>
+<div id="win" class="hidden"></div>
+<canvas id="confetti" class="hidden"></canvas>
+<div id="fly"></div>
+<div id="toast"></div>
+
+<script src="/vendor/three.min.js"></script>
+<script src="/shared/board.js"></script>
+<script src="/shared/rules.js"></script>
+<script src="/scene.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

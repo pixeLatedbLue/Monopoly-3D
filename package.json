@@ -1,0 +1,13 @@
+{
+  "name": "monopoly-3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multiplayer 3D Monopoly for friends. Share the room link, play in the browser.",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node test/scenarios.js && node test/fuzz.js && node test/net.js && node test/cheat.js && node test/cheatnet.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
