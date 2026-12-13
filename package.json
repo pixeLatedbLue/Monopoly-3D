@@ -6,7 +6,7 @@
   "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
-    "test": "node test/scenarios.js && node test/fuzz.js && node test/net.js && node test/cheat.js && node test/cheatnet.js"
+    "test": "node test/scenarios.js && node test/fuzz.js && node test/net.js && node test/cheat.js && node test/cheatnet.js && node test/restore.js"
   },
   "engines": { "node": ">=18" },
   "dependencies": { "ws": "^8.18.0" }

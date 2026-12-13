@@ -62,6 +62,8 @@ function shuffle(a) {
 const ok = () => ({ ok: true });
 const err = m => ({ err: m });
 
+const SAVE_FIELDS = ['rules', 'players', 'phase', 'logs', 'nextTradeId', 'props', 'supply', 'turn', 'auction', 'auctionQueue', 'debt', 'pending', 'trades', 'pool', 'winner', 'decks'];
+
 class Game {
   constructor() {
     this.rules = { ...DEFAULT_RULES };
@@ -83,6 +85,22 @@ class Game {
     this.debt = null; this.pending = []; this.after = [];
     this.trades = []; this.pool = 0; this.winner = -1;
     this.decks = { chance: shuffle(CHANCE.map((c, i) => ({ ...c, id: 'c' + i }))), chest: shuffle(CHEST.map((c, i) => ({ ...c, id: 'h' + i }))) };
+  }
+
+  /* ---------- save / restore (so a server restart does not end a game) ---------- */
+  quiet() { return !this.after.length && !this.afterAuctions; }
+  dump() { const o = {}; for (const f of SAVE_FIELDS) o[f] = this[f]; return JSON.parse(JSON.stringify(o)); }
+  restore(o) {
+    if (!o || !Array.isArray(o.players) || !o.players.length || o.players.length > 8 || !Array.isArray(o.props) || o.props.length !== TILES.length) throw new Error('bad snapshot');
+    if (!['lobby', 'playing', 'ended'].includes(o.phase)) throw new Error('bad phase');
+    for (const p of o.players) if (!p || typeof p.key !== 'string' || typeof p.name !== 'string' || !Number.isFinite(p.cash) || !Number.isInteger(p.pos)) throw new Error('bad player');
+    if (!o.turn || !Number.isInteger(o.turn.pi) || o.turn.pi < 0 || o.turn.pi >= o.players.length) throw new Error('bad turn');
+    if (!o.decks || !Array.isArray(o.decks.chance) || !Array.isArray(o.decks.chest) || !o.supply) throw new Error('bad decks');
+    for (const f of SAVE_FIELDS) if (o[f] !== undefined) this[f] = o[f];
+    this.rules = { ...DEFAULT_RULES, ...(o.rules || {}) };
+    this.after = []; this.afterAuctions = null; this.ev = [];
+    if (this.auction) this.auction.ends = this.now + this.rules.auctionSecs * 1000;
+    this.view();                       // throws if the state is unusable
   }
 
   /* ---------- plumbing ---------- */

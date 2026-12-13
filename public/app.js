@@ -96,10 +96,16 @@ const getName = () => (($('#name').value || localStorage.getItem('mono-name') ||
 function onMsg(m) {
   switch (m.t) {
     case 'created': S.room = m.code; localStorage.setItem('mono-room', m.code); history.replaceState(null, '', '/r/' + m.code); break;
-    case 'u': enqueue(m); break;
+    case 'u': S.restoring = false; enqueue(m); break;
+    case 'snap': try { localStorage.setItem('mono-snap', m.blob); localStorage.setItem('mono-snap-room', m.room); } catch (e) { } break;
     case 'err': S.wait = false; toast(m.m); sfx('bad'); if (S.s) renderActions(); break;
     case 'chat': addFeed(`<b>${esc(m.from)}</b>: ${esc(m.text)}`, 'chat'); if (!$('#side').offsetParent) toast(`${m.from}: ${m.text}`); break;
-    case 'nope': S.room = null; S.s = null; localStorage.removeItem('mono-room'); history.replaceState(null, '', '/'); showLanding('That room does not exist (any more).'); break;
+    case 'nope': {
+      /* server lost the room (restart / redeploy / sleep): bring it back from our saved copy */
+      const sb = localStorage.getItem('mono-snap');
+      if (S.room && sb && localStorage.getItem('mono-snap-room') === S.room && !S.restoring) { S.restoring = true; toast('Server restarted. Restoring your game…', 2500); send({ t: 'restore', room: S.room, key: KEY, name: getName(), blob: sb }); break; }
+      S.restoring = false;
+    } S.room = null; S.s = null; localStorage.removeItem('mono-room'); history.replaceState(null, '', '/'); showLanding('That room does not exist (any more).'); break;
     case 'kicked': localStorage.removeItem('mono-room'); location.href = '/'; break;
     case 'x': if (m.op === 'auth') { if (navigator.vibrate) navigator.vibrate(m.ok ? 20 : [60, 40, 60]); toast(m.ok ? '✓' : '✗', 900); if (m.ok) S.hide = false; } break;
   }
@@ -561,7 +567,7 @@ function boot() {
   $('#share').onclick = () => { const u = $('#linkbox').value; if (navigator.share) navigator.share({ title: 'Monopoly 3D', text: 'Join my Monopoly game', url: u }).catch(() => { }); else $('#copy').click(); };
   $('#wa').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent('Join my Monopoly game: ' + $('#linkbox').value), '_blank');
   $('#start').onclick = () => send({ t: 'a', a: 'start' });
-  const leave = () => { if (S.s && S.s.phase !== 'lobby' && !confirm('Leave the game? The server will auto-play your seat while you are away. You can rejoin with the same link.')) return; localStorage.removeItem('mono-room'); location.href = '/'; };
+  const leave = () => { if (S.s && S.s.phase !== 'lobby' && !confirm('Leave the game? The server will auto-play your seat while you are away. You can rejoin with the same link.')) return; localStorage.removeItem('mono-room'); localStorage.removeItem('mono-snap'); localStorage.removeItem('mono-snap-room'); location.href = '/'; };
   $('#leave1').onclick = leave; $('#bLeave').onclick = leave;
   $('#roomchip').onclick = () => { const u = location.origin + '/r/' + S.s.code; navigator.clipboard && navigator.clipboard.writeText(u); toast('Invite link copied'); };
   $('#bFeed').onclick = () => document.body.classList.toggle('feedopen');

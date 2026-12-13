@@ -41,6 +41,27 @@ function serve(req, res) {
   res.writeHead(200, h); res.end(c.raw);
 }
 
+/* ---------------- snapshots ----------------
+ * Rooms live in memory, so a restart (redeploy, free-tier sleep, crash) would end every game.
+ * Each client keeps an encrypted copy of its room; after a restart it sends that back and the
+ * room is rebuilt under the same code. The blob is AES-GCM sealed with a server secret, so
+ * clients cannot read player keys inside it or edit it. Set SNAPSHOT_SECRET for a private secret. */
+const SNAP_KEY = crypto.createHash('sha256').update('mono-snap|' + (process.env.SNAPSHOT_SECRET || process.env.ADMIN_KEY || 'monopoly-3d')).digest();
+function seal(obj) {
+  const raw = zlib.deflateSync(Buffer.from(JSON.stringify(obj))), iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', SNAP_KEY, iv);
+  const enc = Buffer.concat([c.update(raw), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), enc]).toString('base64');
+}
+function unseal(b64) {
+  try {
+    const buf = Buffer.from(String(b64), 'base64'); if (buf.length < 30) return null;
+    const d = crypto.createDecipheriv('aes-256-gcm', SNAP_KEY, buf.subarray(0, 12)); d.setAuthTag(buf.subarray(12, 28));
+    const raw = Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+    return JSON.parse(zlib.inflateSync(raw, { maxOutputLength: 4e6 }).toString());
+  } catch { return null; }
+}
+const SNAP_GAP_MS = 2500;
+
 /* ---------------- rooms ---------------- */
 const rooms = new Map();
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -57,7 +78,23 @@ class Room {
     this.code = code; this.game = new Game();
     this.clients = new Set();           // ws sockets (players and spectators)
     this.touched = Date.now(); this.lastAuto = 0; this.discAt = new Map();
+    this.blob = null; this.snapDirty = false; this.snapAt = 0;
     cheat.attach(this);
+  }
+  /* rebuild this room from a sealed snapshot; everyone starts as disconnected and gets the usual 20 s grace */
+  load(data, now) {
+    try { const g = this.game; g.now = now; g.restore(data); for (const p of g.players) { p.connected = false; this.discAt.set(p.key, now); } }
+    catch (e) { return false; }
+    this.snapDirty = true; return true;
+  }
+  sendSnap(now, force) {
+    const g = this.game;
+    if (!this.snapDirty && !force) return;
+    if (!force && now - this.snapAt < SNAP_GAP_MS) return;
+    if (!g.quiet()) return;
+    this.snapDirty = false; this.snapAt = now;
+    this.blob = seal({ v: 1, code: this.code, t: now, g: g.dump() });
+    for (const w of this.clients) this.send(w, { t: 'snap', room: this.code, blob: this.blob });
   }
   idxOf(ws) { return ws.key ? this.game.idxOfKey(ws.key) : -1; }
   send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -71,13 +108,14 @@ class Room {
       if (c) m.cheat = c;
       this.send(ws, m);
     }
-    this.touched = Date.now();
+    this.touched = Date.now(); this.snapDirty = true;
   }
   sync(ws) {
     const g = this.game, s = g.view(); s.code = this.code; s.watchers = 0;
     const m = { t: 'u', you: this.idxOf(ws), s, ev: [], snap: true }, c = cheat.payload(this, ws);
     if (c) m.cheat = c;
     this.send(ws, m);
+    if (this.blob) this.send(ws, { t: 'snap', room: this.code, blob: this.blob });
   }
 
   join(ws, key, name) {
@@ -159,12 +197,13 @@ class Room {
       }
     }
     if (dirty) this.push();
+    this.sendSnap(now);
   }
 }
 
 /* ---------------- http + websocket ---------------- */
 const server = http.createServer(serve);
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 128 * 1024 });
 
 wss.on('connection', ws => {
   ws.isAlive = true; ws.budget = 30; ws.key = null; ws.room = null;
@@ -187,6 +226,22 @@ wss.on('connection', ws => {
       if (!okKey(m.key)) return;
       const room = rooms.get(String(m.room || '').toUpperCase());
       if (!room) return send({ t: 'nope' });
+      if (ws.room) ws.room.leave(ws);
+      return room.join(ws, m.key, m.name);
+    }
+    if (m.t === 'restore') {
+      if (!okKey(m.key) || typeof m.blob !== 'string' || m.blob.length > 120000) return;
+      const code = String(m.room || '').toUpperCase();
+      let room = rooms.get(code);
+      if (!room) {
+        if (rooms.size >= 300) return send({ t: 'err', m: 'Server is busy, try again later' });
+        const d = unseal(m.blob);
+        /* only a seated player holding a genuine snapshot of this very room can bring it back */
+        if (!d || d.v !== 1 || d.code !== code || !d.g || !Array.isArray(d.g.players) || !d.g.players.some(p => p && p.key === m.key)) return send({ t: 'nope' });
+        room = new Room(code);
+        if (!room.load(d.g, Date.now())) return send({ t: 'nope' });
+        rooms.set(code, room); console.log('[restore] room', code, 'phase', room.game.phase);
+      }
       if (ws.room) ws.room.leave(ws);
       return room.join(ws, m.key, m.name);
     }
