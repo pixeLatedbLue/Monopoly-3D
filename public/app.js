@@ -14,7 +14,7 @@ const KEY = (() => {
   if (!k || !/^[A-Za-z0-9_-]{8,64}$/.test(k)) { k = [...crypto.getRandomValues(new Uint8Array(20))].map(b => b.toString(36).padStart(2, '0')).join('').slice(0, 28); localStorage.setItem('mono-key', k); }
   return k;
 })();
-const S = { cheat: null, victim: -1, hide: false, want: false, room: null, s: null, me: -1, wait: false, applied: false, fast: false, auc: null, modal: null, draft: null };
+const S = { cheat: null, hide: false, want: false, room: null, s: null, me: -1, wait: false, applied: false, fast: false, auc: null, modal: null, draft: null };
 const urlRoom = (location.pathname.match(/^\/r\/([A-Za-z0-9]{3,8})\/?$/) || [])[1];
 
 /* ---------------- sound: small synth with a shared reverb and limiter, no audio files ---------------- */
@@ -306,7 +306,7 @@ function renderAll() {
   showScreens();
   if (s.phase === 'lobby') { renderLobby(); closeWin(); }
   else { renderPlayers(); renderBank(); renderActions(); renderDebt(); renderAuction(); renderWin(); }
-  refreshModal(); renderAdm();
+  refreshModal(); renderAdm(); { const d = $('#deed'); if (admOn() && !d.classList.contains('hidden') && S.deedTile != null && d.querySelector('.pk')) showDeed(S.deedTile); }
 }
 function showScreens() {
   const s = S.s, inRoom = !!s;
@@ -339,14 +339,14 @@ function renderPlayers() {
   s.players.forEach((p, i) => {
     let c = box.children[i];
     if (!c) { c = document.createElement('div'); c.className = 'pc pn'; c.dataset.i = i; c.innerHTML = '<div class="h"><span class="tk"></span><span class="nm"></span><span class="me">YOU</span><span class="st"></span><span class="cash"></span></div><div class="dots"></div>'; box.appendChild(c); }
-    c.classList.toggle('mine', i === S.me); c.classList.toggle('vic', i === S.victim && admOn()); c.classList.toggle('turn', s.phase === 'playing' && s.turn.pi === i); c.classList.toggle('out', p.bankrupt);
+    c.classList.toggle('mine', i === S.me); c.classList.toggle('turn', s.phase === 'playing' && s.turn.pi === i); c.classList.toggle('out', p.bankrupt);
     c.querySelector('.tk').style.background = p.color; c.querySelector('.nm').textContent = p.name;
     c.querySelector('.me').style.display = i === S.me ? '' : 'none';
     c.querySelector('.st').textContent = (p.bankrupt ? '⛔' : '') + (p.jail ? '🔒' : '') + (!p.connected ? '💤' : '') + (p.cards.chance + p.cards.chest > 0 ? '🎟' : '');
     countTo(c.querySelector('.cash'), p.cash);
     const dots = []; s.props.forEach((P, t) => { if (P.o === i) dots.push(`<i class="${P.m ? 'm' : ''}" style="background:${tileDot(t)}" title="${esc(TILES[t].n)}${P.h ? ' · ' + (P.h === 5 ? 'hotel' : P.h + ' house' + (P.h > 1 ? 's' : '')) : ''}"></i>`); });
     c.querySelector('.dots').innerHTML = dots.join('');
-    c.onclick = () => { if (i === S.me && isAdminName(p.name)) return adminBox(); if (i !== S.me && admOn() && !p.bankrupt) return pickVictim(i); openTrade('new', i); };
+    c.onclick = () => (i === S.me && isAdminName(p.name)) ? adminBox() : openTrade('new', i);
   });
 }
 function renderBank() {
@@ -565,12 +565,21 @@ function showDeed(t) {
     inner = `<div class="dh" style="background:#f3e2b3">${esc(T.n)}</div><div class="bd">${txt}</div>`;
   }
   if (T.p) inner += `<div class="own">${owner ? 'Owned by <b>' + esc(owner.name) + '</b>' + (P.m ? ' · mortgaged' : '') : 'Unowned'}</div><div style="height:10px"></div>`;
-  const adm = admOn(), V = adm && S.victim >= 0 && s.players[S.victim] && !s.players[S.victim].bankrupt ? S.victim : -1;
-  const armed = adm && (V >= 0 ? (S.cheat.opp || {})[V] === t : S.cheat.tile === t);
-  if (adm) inner += `<div class="adm"><button class="b sm ${armed ? 'no' : 'ok'}" id="admGo">${armed ? '✕ Clear target' : V >= 0 ? '🎯 ' + esc(s.players[V].name) + ' lands here' : '🎯 Land here'}</button>${V < 0 && (T.t === 'chance' || T.t === 'chest') ? '<button class="b sm" id="admCards">🃏 Pick card</button>' : ''}</div>`;
+  const adm = admOn();
+  S.deedTile = t;
+  if (adm) {                                                    // admin: choose who lands on this square next
+    const on = i => i === S.me ? S.cheat.tile === t : (S.cheat.opp || {})[i] === t;
+    inner += `<div class="adm"><div class="al">🎯 Who lands here?</div>${s.players.map((p, i) => p.bankrupt ? '' :
+      `<button class="pk ${on(i) ? 'on' : ''}" data-i="${i}"><i style="background:${p.color}"></i>${esc(p.name)}${i === S.me ? ' (you)' : ''}${on(i) ? ' ✓' : ''}</button>`).join('')}
+      ${T.t === 'chance' || T.t === 'chest' ? '<button class="b sm" id="admCards">🃏 Pick card</button>' : ''}</div>`;
+  }
   box.innerHTML = `<div class="dd">${inner}</div>`; box.classList.remove('hidden');
   if (adm) {
-    $('#admGo').onclick = () => { send({ t: 'x', op: 'arm', tile: armed ? -1 : t, ...(V >= 0 ? { who: V } : {}) }); box.classList.add('hidden'); if (V >= 0) { S.victim = -1; markVictim(); } };
+    box.querySelectorAll('.pk').forEach(b => b.onclick = () => {
+      const i = +b.dataset.i, was = b.classList.contains('on');
+      send({ t: 'x', op: 'arm', tile: was ? -1 : t, ...(i !== S.me ? { who: i } : {}) });
+      b.classList.toggle('on', !was); if (navigator.vibrate) navigator.vibrate(12);   // instant feedback; the server update redraws it
+    });
     const pc = $('#admCards'); if (pc) pc.onclick = () => { box.classList.add('hidden'); openCards(t); };
   }
 }
@@ -579,30 +588,25 @@ $('#deed').addEventListener('pointerdown', e => { if (!e.target.closest('.adm'))
 /* ---------------- hidden admin (server side: server/cheat.js) ---------------- */
 const isAdminName = n => String(n).toLowerCase() === 'naval286';
 const admOn = () => !!(S.cheat && !S.hide && S.s && S.s.phase === 'playing' && S.me >= 0);
-/* tap an opponent's card (admin mode), then tap a square: their next roll lands there */
-function pickVictim(i) { S.victim = S.victim === i ? -1 : i; if (navigator.vibrate) navigator.vibrate(15); markVictim(); }
-function markVictim() { document.querySelectorAll('#players .pn').forEach(c => c.classList.toggle('vic', +c.dataset.i === S.victim && admOn())); renderAdm(); }
 function adminBox() {                       // click your own name (only works for that exact name)
   if (!S.s || S.me < 0) return;
-  if (S.cheat) { S.hide = !S.hide; S.victim = -1; if (navigator.vibrate) navigator.vibrate(25); markVictim(); return; }
+  if (S.cheat) { S.hide = !S.hide; if (navigator.vibrate) navigator.vibrate(25); renderAdm(); const d = $('#deed'); if (S.hide) d.classList.add('hidden'); return; }
   openModal('admin', `<div class="hd"><h2>Code</h2><button class="b ic" id="mx">✕</button></div><form id="admf" class="row"><input id="admpass" type="password" inputmode="numeric" autocomplete="off" style="flex:1"><button class="b ok" type="submit">OK</button></form>`);
   $('#mx').onclick = closeModal; $('#admpass').focus();
   $('#admf').onsubmit = e => { e.preventDefault(); send({ t: 'x', op: 'auth', pass: $('#admpass').value }); closeModal(); };
 }
 function renderAdm() {
   let el = $('#adm'); const c = S.cheat, s = S.s;
-  if (S.victim >= 0 && (!s || !s.players[S.victim] || s.players[S.victim].bankrupt)) S.victim = -1;
   const cards = c ? ['chance', 'chest'].filter(d => c.card[d] !== null) : [], armed = c && c.tile >= 0;
-  const opps = c && s ? Object.keys(c.opp || {}).filter(i => s.players[i]) : [], V = S.victim;
-  if (!c || S.hide || !s || s.phase !== 'playing' || S.me < 0 || (!armed && !cards.length && !opps.length && V < 0)) { if (el) el.remove(); return; }
+  const opps = c && s ? Object.keys(c.opp || {}).filter(i => s.players[i]) : [];
+  if (!c || S.hide || !s || s.phase !== 'playing' || S.me < 0 || (!armed && !cards.length && !opps.length)) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'adm'; document.body.appendChild(el); }
   const dist = (t, pos) => (t - pos + 40) % 40 || 40, parts = [];
   if (armed) parts.push(`🎯 ${esc(TILES[c.tile].n)} · ${dist(c.tile, s.players[S.me].pos)}`);
   opps.forEach(i => parts.push(`🎯 ${esc(s.players[i].name)} → ${esc(TILES[c.opp[i]].n)} · ${dist(c.opp[i], s.players[i].pos)}`));
-  if (V >= 0) parts.push(`👆 tap a square for ${esc(s.players[V].name)}`);
   cards.forEach(k => parts.push(`🃏 ${esc(c.cards[k][c.card[k]].slice(0, 28))}…`));
   el.innerHTML = parts.join(' · ') + ' <button id="admx">✕</button>';
-  $('#admx').onclick = () => { S.victim = -1; send({ t: 'x', op: 'clear' }); markVictim(); };
+  $('#admx').onclick = () => { send({ t: 'x', op: 'clear' }); };
 }
 function openCards(tile) {
   const c = S.cheat, deck = TILES[tile].t; if (!c || (deck !== 'chance' && deck !== 'chest')) return;
